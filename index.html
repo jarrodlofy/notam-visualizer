@@ -1,0 +1,1426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NOTAM Visualizer</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #0f1117;
+    --surface: #1a1d27;
+    --surface2: #22263a;
+    --border: #2e3349;
+    --text: #e8eaf0;
+    --muted: #7a809a;
+    --red: #e05560;
+    --yellow: #d4a017;
+    --green: #3dba6e;
+    --blue: #4a8fe8;
+    --red-bg: rgba(224,85,96,0.12);
+    --yellow-bg: rgba(212,160,23,0.12);
+    --green-bg: rgba(61,186,110,0.10);
+    --blue-bg: rgba(74,143,232,0.12);
+  }
+
+  body {
+    font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+    font-size: 13px;
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  header {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-shrink: 0;
+    background: var(--surface);
+  }
+
+  header h1 { font-size: 15px; font-weight: 600; color: var(--text); letter-spacing: 0.02em; }
+
+  .header-controls { display: flex; gap: 8px; align-items: center; flex: 1; }
+
+  input[type="text"] {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 5px 10px;
+    border-radius: 4px;
+    font-family: inherit;
+    font-size: 13px;
+    outline: none;
+    width: 90px;
+    text-transform: uppercase;
+  }
+  input[type="text"]:focus { border-color: var(--blue); }
+  input[type="text"].wide { width: 220px; text-transform: none; }
+
+  button {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 5px 12px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  button:hover { border-color: var(--blue); color: var(--blue); }
+  button.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+  button.primary:hover { background: #3a7fd8; }
+  button.active { background: var(--blue-bg); border-color: var(--blue); color: var(--blue); }
+  button.danger { border-color: var(--red); color: var(--red); }
+  button.danger:hover { background: var(--red-bg); }
+
+  .status-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--muted); flex-shrink: 0;
+  }
+  .status-dot.ok { background: var(--green); }
+  .status-dot.err { background: var(--red); }
+
+  main {
+    display: flex;
+    flex: 1;
+    overflow: hidden;
+  }
+
+  /* ── Left panel: NOTAM list ── */
+  #notam-panel {
+    width: 340px;
+    flex-shrink: 0;
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  #notam-panel-header {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+
+  #notam-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 6px;
+  }
+
+  .notam-card {
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    margin-bottom: 5px;
+    padding: 8px 10px;
+    cursor: pointer;
+    transition: border-color 0.1s;
+    background: var(--surface);
+  }
+  .notam-card:hover { border-color: var(--blue); }
+  .notam-card.selected { border-color: var(--blue); background: var(--blue-bg); }
+  .notam-card.severity-error { border-left: 3px solid var(--red); }
+  .notam-card.severity-warn { border-left: 3px solid var(--yellow); }
+  .notam-card.severity-info { border-left: 3px solid var(--green); }
+  .notam-card.severity-plain { border-left: 3px solid var(--muted); }
+
+  .notam-card-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+
+  .notam-id { font-weight: 700; font-size: 12px; }
+  .notam-subject { font-size: 11px; color: var(--muted); }
+
+  .notam-badge {
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 3px;
+    font-weight: 600;
+    margin-left: auto;
+    white-space: nowrap;
+  }
+  .badge-error { background: var(--red-bg); color: var(--red); }
+  .badge-warn { background: var(--yellow-bg); color: var(--yellow); }
+  .badge-info { background: var(--green-bg); color: var(--green); }
+  .badge-plain { background: var(--surface2); color: var(--muted); }
+
+  .notam-etext {
+    font-size: 11px;
+    color: var(--text);
+    line-height: 1.4;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .notam-times {
+    margin-top: 4px;
+    font-size: 10px;
+    color: var(--muted);
+  }
+
+  .notam-matched {
+    margin-top: 4px;
+    font-size: 10px;
+    padding: 2px 6px;
+    background: var(--blue-bg);
+    color: var(--blue);
+    border-radius: 3px;
+    display: inline-block;
+  }
+
+  /* ── Right panel: diagram ── */
+  #diagram-panel {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    min-width: 0;
+  }
+
+  #diagram-toolbar {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+  }
+
+  #diagram-toolbar .sep {
+    width: 1px;
+    height: 20px;
+    background: var(--border);
+    flex-shrink: 0;
+  }
+
+  #canvas-container {
+    flex: 1;
+    overflow: auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: repeating-conic-gradient(#1a1d27 0% 25%, #161820 0% 50%) 0 0 / 20px 20px;
+    position: relative;
+  }
+
+  #diagram-canvas {
+    cursor: crosshair;
+    display: block;
+    max-width: 100%;
+  }
+  #diagram-canvas.view-mode { cursor: default; }
+
+  /* ── Empty state ── */
+  #empty-state {
+    text-align: center;
+    color: var(--muted);
+    padding: 40px;
+  }
+  #empty-state .big { font-size: 40px; margin-bottom: 12px; }
+  #empty-state p { line-height: 1.7; font-size: 12px; }
+
+  /* ── Legend ── */
+  #legend {
+    padding: 6px 12px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    gap: 16px;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+  }
+  .legend-item { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+  .legend-swatch {
+    width: 14px; height: 14px; border-radius: 2px; border: 1px solid;
+  }
+  .swatch-closed { background: rgba(224,85,96,0.35); border-color: var(--red); }
+  .swatch-warn { background: rgba(212,160,23,0.35); border-color: var(--yellow); }
+  .swatch-info { background: rgba(74,143,232,0.35); border-color: var(--blue); }
+  .swatch-region { background: rgba(122,128,154,0.2); border-color: var(--muted); border-style: dashed; }
+
+  /* ── Paste fallback ── */
+  #paste-section {
+    padding: 12px;
+    border-top: 1px solid var(--border);
+    flex-shrink: 0;
+    display: none;
+  }
+  #paste-section.visible { display: block; }
+  #paste-area {
+    width: 100%;
+    height: 80px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 11px;
+    padding: 6px;
+    border-radius: 4px;
+    resize: vertical;
+    outline: none;
+  }
+
+  /* ── Region label modal ── */
+  #region-modal {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.6);
+    z-index: 100;
+    align-items: center;
+    justify-content: center;
+  }
+  #region-modal.visible { display: flex; }
+  #region-modal-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 20px;
+    min-width: 280px;
+  }
+  #region-modal h3 { margin-bottom: 12px; font-size: 14px; }
+  #region-modal label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+  #region-modal select {
+    width: 100%;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 5px 8px;
+    border-radius: 4px;
+    font-family: inherit;
+    font-size: 13px;
+    margin-bottom: 10px;
+    outline: none;
+  }
+  #region-modal .modal-btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+
+  /* ── Scrollbar ── */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+  .filter-row { display: flex; gap: 4px; }
+  .filter-btn {
+    font-size: 10px;
+    padding: 2px 7px;
+    border-radius: 3px;
+  }
+  .filter-btn.f-error { border-color: var(--red); color: var(--red); }
+  .filter-btn.f-warn { border-color: var(--yellow); color: var(--yellow); }
+  .filter-btn.f-info { border-color: var(--green); color: var(--green); }
+  .filter-btn.f-plain { border-color: var(--muted); color: var(--muted); }
+  .filter-btn.active-f { background: var(--blue-bg); border-color: var(--blue); color: var(--blue); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>NOTAM Visualizer</h1>
+  <div class="header-controls">
+    <input type="text" id="airport-input" value="KBOS" maxlength="4" placeholder="ICAO">
+    <input type="text" id="server-url" class="wide" value="https://notam-visualizer.fly.dev" placeholder="Server URL">
+    <button class="primary" onclick="fetchNotams()">Fetch NOTAMs</button>
+    <div class="status-dot" id="server-dot" title="Server status"></div>
+    <span id="server-label" style="font-size:11px;color:var(--muted)">—</span>
+  </div>
+</header>
+
+<main>
+  <!-- Left: NOTAM list -->
+  <div id="notam-panel">
+    <div id="notam-panel-header">
+      <span id="notam-count">0 NOTAMs</span>
+      <div class="filter-row" id="filter-row" style="margin-left:auto;display:none">
+        <button class="filter-btn f-error active-f" data-sev="error" onclick="toggleFilter(this)">CLOSED</button>
+        <button class="filter-btn f-warn active-f" data-sev="warn" onclick="toggleFilter(this)">WARN</button>
+        <button class="filter-btn f-info active-f" data-sev="info" onclick="toggleFilter(this)">INFO</button>
+        <button class="filter-btn f-plain active-f" data-sev="plain" onclick="toggleFilter(this)">OTHER</button>
+      </div>
+    </div>
+    <div id="notam-list">
+      <div style="padding:20px;color:var(--muted);font-size:12px">Enter an airport ICAO and click Fetch NOTAMs.</div>
+    </div>
+    <div id="paste-section">
+      <div style="font-size:11px;color:var(--muted);margin-bottom:6px">Server unavailable — paste raw NOTAM text below (one per line):</div>
+      <textarea id="paste-area" placeholder="(A0001/25 NOTAMN&#10;Q) ZBW/QMRLC/IV/NBO/A/000/999/4139N07101W005&#10;A) KBOS B) 2501010600 C) 2501012359&#10;E) RWY 04L/22R CLSD)&#10;&#10;(A0002/25 NOTAMN ...)"></textarea>
+      <div style="margin-top:6px;display:flex;gap:6px">
+        <button onclick="parsePasted()">Parse</button>
+        <button onclick="document.getElementById('paste-area').value=''">Clear</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right: diagram -->
+  <div id="diagram-panel">
+    <div id="diagram-toolbar">
+      <button onclick="triggerUpload()">Upload Diagram</button>
+      <input type="file" id="file-input" accept="image/*,.pdf" style="display:none" onchange="loadDiagram(event)">
+
+      <div class="sep"></div>
+
+      <button id="autodetect-btn" onclick="analyzeRunways()" style="display:none" title="Use AI to automatically detect runways and taxiways">Auto-detect Regions (AI)</button>
+      <button id="edit-btn" onclick="toggleEditMode()" title="Draw rectangles to label airport features">Edit Regions</button>
+      <button id="clear-regions-btn" class="danger" onclick="clearRegions()" style="display:none">Clear Regions</button>
+
+      <div class="sep"></div>
+
+      <span style="font-size:11px;color:var(--muted)" id="edit-hint"></span>
+
+      <span style="margin-left:auto;font-size:11px;color:var(--muted)" id="diagram-info"></span>
+    </div>
+
+    <div id="canvas-container">
+      <div id="empty-state">
+        <div class="big">✈</div>
+        <p>Upload an airport diagram to begin.<br>
+        FAA airport diagrams are available at<br>
+        <strong style="color:var(--text)">aeronav.faa.gov → Digital Products → Airport Diagrams</strong></p>
+      </div>
+      <canvas id="diagram-canvas" class="view-mode" style="display:none"></canvas>
+    </div>
+
+    <div id="legend" style="display:none">
+      <div class="legend-item"><div class="legend-swatch swatch-closed" style="background:repeating-linear-gradient(45deg,rgba(224,85,96,0.35) 0px,rgba(224,85,96,0.35) 2px,transparent 2px,transparent 8px),repeating-linear-gradient(-45deg,rgba(224,85,96,0.35) 0px,rgba(224,85,96,0.35) 2px,transparent 2px,transparent 8px);border-color:var(--red)"></div>Closed</div>
+      <div class="legend-item"><div class="legend-swatch swatch-warn"></div>Caution / Degraded</div>
+      <div class="legend-item"><div class="legend-swatch swatch-info"></div>Info / Changed</div>
+      <div class="legend-item"><div class="legend-swatch swatch-region"></div>Defined Region</div>
+    </div>
+  </div>
+</main>
+
+<!-- Region label modal -->
+<div id="region-modal">
+  <div id="region-modal-box">
+    <h3>Label this region</h3>
+    <label>Type</label>
+    <select id="region-type">
+      <option value="runway">Runway</option>
+      <option value="taxiway">Taxiway</option>
+      <option value="apron">Apron / Ramp</option>
+      <option value="navaid">Navaid / ILS</option>
+      <option value="lighting">Lighting System</option>
+      <option value="other">Other</option>
+    </select>
+    <label>Label (e.g. RWY 09/27, TWY A, ILS 04L)</label>
+    <input type="text" id="region-label" class="wide" style="width:100%;margin-bottom:10px" placeholder="RWY 04L/22R">
+    <div class="modal-btns">
+      <button onclick="cancelRegion()">Cancel</button>
+      <button class="primary" onclick="saveRegion()">Save Region</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ── Q-code lookup tables ──────────────────────────────────────────────────────
+
+const Q_SUBJECTS = {
+  // Movement area
+  MR: 'Runway',
+  MK: 'Taxiway',
+  MA: 'Movement Area',
+  MU: 'Runway Surface',
+  MX: 'Intersection',
+  MN: 'Apron/Parking',
+  MH: 'Helipad',
+  MT: 'Threshold',
+  MB: 'Bearing Strength',
+  // Lighting
+  LA: 'Approach Lights',
+  LG: 'Glide Path',
+  LH: 'High-Intensity Runway Lights',
+  LI: 'ILS',
+  LJ: 'Inner Marker',
+  LK: 'CAT II/III',
+  LL: 'Low-Intensity Runway Lights',
+  LM: 'Middle Marker',
+  LN: 'NDB',
+  LO: 'Outer Marker',
+  LP: 'PAPI',
+  LR: 'VOR/VORTAC',
+  LS: 'ILS CAT II',
+  LT: 'Threshold Lights',
+  LU: 'Sequenced Flashing Lights',
+  LV: 'VASI',
+  LW: 'Heliport Lights',
+  LX: 'Taxiway Lights',
+  LC: 'Localizer',
+  LB: 'Localizer Back Course',
+  LD: 'DME',
+  LF: 'Fan Marker',
+  // Communications
+  CA: 'ATIS',
+  CB: 'ASOS/AWOS',
+  CC: 'VOLMET',
+  CG: 'Ground Control',
+  CO: 'ATIS (Voice)',
+  CP: 'CTAF',
+  CT: 'Tower Frequency',
+  // Airport
+  FA: 'Minimum Altitude',
+  FB: 'Braking Action',
+  FC: 'Clutter',
+  FD: 'Declared Distances',
+  FI: 'Instrument Approach',
+  FJ: 'GNSS Approach',
+  FL: 'Landing Area',
+  FN: 'Navigation Reference',
+  FO: 'Operations',
+  FP: 'Parking Area',
+  FR: 'Fuel',
+  FS: 'Handling Services',
+  FT: 'Threshold',
+  FW: 'Wind Direction Indicator',
+  // Airspace
+  OA: 'Airspace',
+  OB: 'Obstacle',
+  OD: 'Danger Area',
+  OE: 'Exercise Area',
+  OL: 'Alert Area',
+  OM: 'MOA',
+  OP: 'Prohibited Area',
+  OR: 'Restricted Area',
+  OS: 'Special Activity Area',
+  OT: 'TRA',
+  OW: 'Warning Area',
+  OZ: 'ADIZ',
+  // Routes/procedures
+  SA: 'Airspace',
+  SB: 'STAR',
+  SE: 'SID',
+  SF: 'ATC Flow',
+  SH: 'Holding Procedure',
+  SI: 'Instrument Approach',
+  SM: 'RNAV',
+  SP: 'Procedure',
+  ST: 'SID',
+  RT: 'Taxiway Route',
+  XX: 'Other',
+};
+
+const Q_CONDITIONS = {
+  CA: { label: 'Activated',              severity: 'info'  },
+  CC: { label: 'Completed',              severity: 'info'  },
+  CD: { label: 'Decommissioned',         severity: 'error' },
+  CE: { label: 'Erected',               severity: 'warn'  },
+  CF: { label: 'Backup Power',           severity: 'warn'  },
+  CG: { label: 'Downgraded',             severity: 'warn'  },
+  CH: { label: 'Changed',               severity: 'warn'  },
+  CI: { label: 'Commissioned',           severity: 'info'  },
+  CL: { label: 'Cleared',               severity: 'info'  },
+  CM: { label: 'Displaced',             severity: 'warn'  },
+  CN: { label: 'Canceled',              severity: 'info'  },
+  CO: { label: 'Operating',             severity: 'info'  },
+  CP: { label: 'Partial',               severity: 'warn'  },
+  CR: { label: 'Resumed',               severity: 'info'  },
+  CS: { label: 'Installed',             severity: 'info'  },
+  CT: { label: 'On Test — Do Not Use',  severity: 'error' },
+  IC: { label: 'Commissioned',          severity: 'info'  },
+  IS: { label: 'Installed',             severity: 'info'  },
+  LB: { label: 'Unserviceable',         severity: 'error' },
+  LC: { label: 'Closed',               severity: 'error' },
+  LD: { label: 'Unlit',                severity: 'warn'  },
+  LE: { label: 'Marking Removed',       severity: 'warn'  },
+  LG: { label: 'No Glide Path',         severity: 'warn'  },
+  LH: { label: 'HI Lights Unserviceable', severity: 'warn' },
+  LI: { label: 'Interference',          severity: 'warn'  },
+  LJ: { label: 'Approach Lights Unserviceable', severity: 'warn' },
+  LK: { label: 'CAT II/III Suspended',  severity: 'error' },
+  LL: { label: 'Low Intensity',         severity: 'warn'  },
+  LM: { label: 'Marking Unserviceable', severity: 'warn'  },
+  LN: { label: 'Lights Not Available',  severity: 'warn'  },
+  LO: { label: 'Operating',            severity: 'info'  },
+  LP: { label: 'No Precision',          severity: 'warn'  },
+  LR: { label: 'Temporarily Replaced',  severity: 'warn'  },
+  LS: { label: 'Out of Service',        severity: 'error' },
+  LT: { label: 'Unserviceable',         severity: 'error' },
+  LV: { label: 'Not Available',         severity: 'error' },
+  LW: { label: 'Substandard',           severity: 'warn'  },
+  LX: { label: 'No Course Alignment',   severity: 'warn'  },
+  NL: { label: 'Not Available',         severity: 'error' },
+  OA: { label: 'Activated',            severity: 'info'  },
+  OB: { label: 'Unserviceable',         severity: 'error' },
+  OC: { label: 'Closed',               severity: 'error' },
+  OE: { label: 'Extended',             severity: 'info'  },
+  OF: { label: 'Reduced',              severity: 'warn'  },
+  OG: { label: 'Degraded',             severity: 'warn'  },
+  OH: { label: 'Hours Changed',         severity: 'warn'  },
+  OI: { label: 'Operational Limitation', severity: 'warn' },
+  OL: { label: 'Limited',              severity: 'warn'  },
+  OM: { label: 'Out of Service',        severity: 'error' },
+  OO: { label: 'Operational',           severity: 'info'  },
+  OP: { label: 'Operating',            severity: 'info'  },
+  OR: { label: 'Rescinded',            severity: 'info'  },
+  OS: { label: 'Out of Service',        severity: 'error' },
+  OT: { label: 'Temp Change',           severity: 'warn'  },
+  OX: { label: 'Limited',              severity: 'warn'  },
+  XX: { label: 'Other',                severity: 'plain' },
+};
+
+// ── State ─────────────────────────────────────────────────────────────────────
+
+let notams = [];
+let regions = {}; // { [icao]: [{id, label, type, x, y, w, h}] }
+let diagramImage = null;
+let editMode = false;
+let drawing = false;
+let drawStart = null;
+let drawCurrent = null;
+let pendingRegion = null;
+let selectedNotamId = null;
+let activeFilters = new Set(['error', 'warn', 'info', 'plain']);
+let currentAirport = '';
+let canvasScale = 1;
+
+const canvas = document.getElementById('diagram-canvas');
+const ctx = canvas.getContext('2d');
+
+// ── Persistence ───────────────────────────────────────────────────────────────
+
+function getServerBase() {
+  return document.getElementById('server-url').value.replace(/\/$/, '');
+}
+
+function loadRegions() {
+  try { regions = JSON.parse(localStorage.getItem('notam_regions') || '{}'); }
+  catch { regions = {}; }
+}
+
+async function loadRegionsForAirport(icao) {
+  try {
+    const r = await fetch(`${getServerBase()}/api/regions/${icao}`);
+    if (!r.ok) return;
+    const { regions: serverRegions } = await r.json();
+    regions[icao] = serverRegions;
+    localStorage.setItem('notam_regions', JSON.stringify(regions));
+  } catch {
+    // fall back to whatever is in localStorage
+  }
+}
+
+async function saveRegions() {
+  const airport = currentAirport || document.getElementById('airport-input').value.toUpperCase();
+  localStorage.setItem('notam_regions', JSON.stringify(regions));
+  if (!airport) return;
+  try {
+    await fetch(`${getServerBase()}/api/regions/${airport}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ regions: regions[airport] || [] }),
+    });
+  } catch {
+    // server unavailable — localStorage copy is the fallback
+  }
+}
+
+loadRegions();
+
+// ── Server status ─────────────────────────────────────────────────────────────
+
+async function checkServer() {
+  const base = document.getElementById('server-url').value.replace(/\/$/, '');
+  try {
+    const r = await fetch(base + '/api/status');
+    if (!r.ok) throw new Error();
+    document.getElementById('server-dot').className = 'status-dot ok';
+    document.getElementById('server-label').textContent = 'server online';
+    document.getElementById('paste-section').classList.remove('visible');
+  } catch {
+    document.getElementById('server-dot').className = 'status-dot err';
+    document.getElementById('server-label').textContent = 'server offline';
+    document.getElementById('paste-section').classList.add('visible');
+  }
+}
+
+checkServer();
+setInterval(checkServer, 30000);
+
+// ── NOTAM fetch ───────────────────────────────────────────────────────────────
+
+async function fetchNotams() {
+  const airport = document.getElementById('airport-input').value.toUpperCase().trim();
+  if (!airport) return;
+  currentAirport = airport;
+  await loadRegionsForAirport(airport);
+
+  const base = document.getElementById('server-url').value.replace(/\/$/, '');
+  document.getElementById('notam-list').innerHTML = '<div style="padding:20px;color:var(--muted)">Fetching…</div>';
+
+  try {
+    const r = await fetch(`${base}/api/notams?airport=${airport}`);
+    if (!r.ok) {
+      const e = await r.json();
+      throw new Error(e.error || `HTTP ${r.status}`);
+    }
+    const data = await r.json();
+    const raw = data.items || [];
+    const fmt = data.format || 'icao';
+    notams = raw.map(item => {
+      if (fmt === 'skylink') {
+        const n = parseTraditionalNotam(item.raw || item.body || '');
+        if (!n) return null;
+        n.id = item.notam_id || n.id;
+        if (item.effective)   n.effectiveStart = item.effective;
+        if (item.expiration)  n.effectiveEnd   = item.expiration;
+        return n;
+      }
+      if (fmt === 'traditional') return parseTraditionalNotam(item);
+      return parseNotamItem(item);
+    }).filter(Boolean);
+    renderNotamList();
+    renderCanvas();
+  } catch (e) {
+    document.getElementById('notam-list').innerHTML =
+      `<div style="padding:12px;color:var(--red);font-size:12px">Error: ${e.message}</div>`;
+    document.getElementById('paste-section').classList.add('visible');
+  }
+}
+
+// ── NOTAM parsing ─────────────────────────────────────────────────────────────
+
+function parseNotamItem(item) {
+  // Supports both notams.aim.faa.gov shape and raw ICAO text blocks
+  try {
+    // notams.aim.faa.gov returns icaoMessage or traditionalMessage directly on the item
+    const icaoText = item.icaoMessage || item.traditionalMessage || '';
+    const id = item.notamNumber || item.id || 'UNKNOWN';
+    const effectiveStart = item.startDate || '';
+    const effectiveEnd = item.endDate || 'PERM';
+
+    return parseIcaoText(icaoText, id, effectiveStart, effectiveEnd);
+  } catch {
+    return null;
+  }
+}
+
+function parseIcaoText(icaoText, id, effectiveStart, effectiveEnd) {
+  const qMatch = icaoText.match(/Q\)\s+([^\n]+)/);
+  const bMatch = icaoText.match(/B\)\s+(\d+)/);
+  const cMatch = icaoText.match(/C\)\s+(\S+)/);
+  const eMatch = icaoText.match(/E\)\s+([\s\S]+?)(?=\nF\)|\nG\)|\)$|$)/);
+
+  const qLine = qMatch ? qMatch[1].trim() : '';
+  const qParts = qLine.split('/');
+  const qCode = qParts[1] || 'QXX';
+
+  const subjectCode = qCode.slice(1, 3).toUpperCase();
+  const conditionCode = qCode.slice(3, 5).toUpperCase();
+
+  const subject = Q_SUBJECTS[subjectCode] || subjectCode || 'Unknown';
+  const condInfo = Q_CONDITIONS[conditionCode] || Q_CONDITIONS['XX'];
+
+  const eText = eMatch ? eMatch[1].trim() : icaoText.trim();
+  const identifiers = extractIdentifiers(eText, subjectCode);
+
+  return {
+    id: id || 'UNKNOWN',
+    qCode,
+    subjectCode,
+    conditionCode,
+    subject,
+    condition: condInfo.label,
+    severity: condInfo.severity,
+    eText,
+    effectiveStart: effectiveStart || bMatch?.[1] || '',
+    effectiveEnd: effectiveEnd || cMatch?.[1] || 'PERM',
+    identifiers,
+    raw: icaoText,
+  };
+}
+
+function parseRawNotam(text) {
+  // Split on paren-wrapped blocks or blank lines
+  const notamBlocks = [];
+  const parenMatches = [...text.matchAll(/\([\s\S]+?\)(?=\s*\(|$)/g)];
+  if (parenMatches.length) {
+    parenMatches.forEach(m => notamBlocks.push(m[0].replace(/^\(|\)$/g, '')));
+  } else {
+    notamBlocks.push(...text.split(/\n{2,}/));
+  }
+
+  return notamBlocks.map(block => {
+    const idMatch = block.match(/^([A-Z]\d+\/\d+)/);
+    return parseIcaoText(block.trim(), idMatch?.[1] || 'NOTAM', '', '');
+  }).filter(n => n && n.eText);
+}
+
+// Traditional NOTAM keyword → subject
+const TRAD_SUBJECTS = [
+  { re: /\bRWY\b/,                       code: 'MR', label: 'Runway',             type: 'runway'   },
+  { re: /\bTWY\b|\bTAXIWAY\b/,           code: 'MK', label: 'Taxiway',            type: 'taxiway'  },
+  { re: /\bAPRON\b|\bRAMP\b/,            code: 'MN', label: 'Apron',              type: 'apron'    },
+  { re: /\bILS\b/,                        code: 'LI', label: 'ILS',               type: 'navaid'   },
+  { re: /\bLOC\b|\bLOCALIZER\b/,         code: 'LC', label: 'Localizer',          type: 'navaid'   },
+  { re: /\bGS\b|\bGLIDE\s*SLOPE\b/,      code: 'LG', label: 'Glide Path',         type: 'navaid'   },
+  { re: /\bPAPI\b/,                       code: 'LP', label: 'PAPI',              type: 'lighting' },
+  { re: /\bVASI\b/,                       code: 'LV', label: 'VASI',              type: 'lighting' },
+  { re: /\bREIL\b/,                       code: 'LU', label: 'REIL',              type: 'lighting' },
+  { re: /\bALS\b|\bMALS\b|\bRALS\b|\bSSALS?\b|\bODALS\b/, code: 'LA', label: 'Approach Lights', type: 'lighting' },
+  { re: /\bRWY\s+LIGHTS?\b|\bHIRL\b|\bMIRL\b|\bLIRL\b/,  code: 'LH', label: 'Runway Lights',   type: 'lighting' },
+  { re: /\bTWY\s+LIGHTS?\b/,             code: 'LX', label: 'Taxiway Lights',    type: 'lighting' },
+  { re: /\bVOR\b/,                        code: 'LR', label: 'VOR',               type: 'navaid'   },
+  { re: /\bNDB\b/,                        code: 'LN', label: 'NDB',               type: 'navaid'   },
+  { re: /\bDME\b/,                        code: 'LD', label: 'DME',               type: 'navaid'   },
+  { re: /\bATIS\b/,                       code: 'CA', label: 'ATIS',              type: 'other'    },
+  { re: /\bAWOS\b|\bASOS\b/,             code: 'CB', label: 'AWOS/ASOS',         type: 'other'    },
+  { re: /\bOBST\b|\bOBSTACLE\b|\bCRANE\b|\bTOWER\b/, code: 'OB', label: 'Obstacle', type: 'other' },
+  { re: /\bIAP\b|\bAPCH\b|\bAPPROACH\b/, code: 'FI', label: 'Approach Proc',    type: 'other'    },
+  { re: /\bSID\b/,                        code: 'SE', label: 'SID',               type: 'other'    },
+  { re: /\bSTAR\b/,                       code: 'SB', label: 'STAR',              type: 'other'    },
+];
+
+const TRAD_CONDITIONS = [
+  { re: /\bCLSD\b|\bCLOSED\b/,                       label: 'Closed',          severity: 'error', code: 'LC' },
+  { re: /\bU\/S\b|\bUNSERVICEABLE\b/,                label: 'Unserviceable',   severity: 'error', code: 'LT' },
+  { re: /\bOUT\s+OF\s+SVC\b|\bOUT\s+OF\s+SERVICE\b/, label: 'Out of Service',  severity: 'error', code: 'OS' },
+  { re: /\bNOT\s+(?:AVBL|AVAILABLE)\b/,              label: 'Not Available',   severity: 'error', code: 'NL' },
+  { re: /\bDECOM(?:MISSIONED)?\b/,                   label: 'Decommissioned',  severity: 'error', code: 'CD' },
+  { re: /\bSUSPENDED\b/,                             label: 'Suspended',       severity: 'error', code: 'LK' },
+  { re: /\bON\s+TEST\b/,                             label: 'On Test',         severity: 'error', code: 'CT' },
+  { re: /\bDISPLACED\b/,                             label: 'Displaced',       severity: 'warn',  code: 'CM' },
+  { re: /\bLIMITED\b/,                               label: 'Limited',         severity: 'warn',  code: 'OX' },
+  { re: /\bPARTIAL\b/,                               label: 'Partial',         severity: 'warn',  code: 'CP' },
+  { re: /\bDEGRADED\b/,                              label: 'Degraded',        severity: 'warn',  code: 'OG' },
+  { re: /\bUNMONITORED\b/,                           label: 'Unmonitored',     severity: 'warn',  code: 'CF' },
+  { re: /\bCHANGED?\b/,                              label: 'Changed',         severity: 'warn',  code: 'CH' },
+  { re: /\bREDUCED\b/,                               label: 'Reduced',         severity: 'warn',  code: 'OF' },
+  { re: /\bBACKUP\s+PWR\b|\bBACKUP\s+POWER\b/,      label: 'Backup Power',    severity: 'warn',  code: 'CF' },
+  { re: /\bCOMMISSIONED\b/,                          label: 'Commissioned',    severity: 'info',  code: 'CI' },
+  { re: /\bRESUMED?\b/,                              label: 'Resumed',         severity: 'info',  code: 'CR' },
+  { re: /\bACTIVATED?\b/,                            label: 'Activated',       severity: 'info',  code: 'CA' },
+  { re: /\bAVBL\b|\bAVAILABLE\b/,                   label: 'Available',       severity: 'info',  code: 'OA' },
+];
+
+function parseTraditionalNotam(line) {
+  // Format: !FAC NN/NNN LOCATION KEYWORD ... TIMES
+  // e.g.   !BOS 06/001 BOS RWY 04L/22R CLSD 2506010600-2506302359
+  if (!line || !line.startsWith('!')) return null;
+
+  try {
+    // Extract NOTAM number (NN/NNN or YY/NNNN)
+    const numMatch = line.match(/^!\S+\s+(\d+\/\d+)/);
+    const id = numMatch ? numMatch[1] : line.slice(1, 20).trim();
+
+    // Body is everything after "!FAC NN/NNN LOCATION "
+    const bodyMatch = line.match(/^!\S+\s+\d+\/\d+\s+\S+\s+(.*)/);
+    const body = bodyMatch ? bodyMatch[1] : line;
+
+    // Extract times — last token(s) matching date range pattern
+    // Pattern: YYMMDDHHmm-YYMMDDHHmm or YYMMDDHHmm-PERM
+    const timeMatch = body.match(/(\d{10})-(\d{10}|PERM)\s*$/);
+    const effectiveStart = timeMatch ? timeMatch[1] : '';
+    const effectiveEnd   = timeMatch ? timeMatch[2] : 'PERM';
+    const eText = timeMatch ? body.slice(0, timeMatch.index).trim() : body.trim();
+
+    // Determine subject from keywords
+    let subjectCode = 'XX';
+    let subject = 'Other';
+    let regionType = 'other';
+    for (const s of TRAD_SUBJECTS) {
+      if (s.re.test(eText)) {
+        subjectCode = s.code;
+        subject = s.label;
+        regionType = s.type;
+        break;
+      }
+    }
+
+    // Determine condition + severity
+    let condition = 'Other';
+    let severity = 'plain';
+    let conditionCode = 'XX';
+    for (const c of TRAD_CONDITIONS) {
+      if (c.re.test(eText)) {
+        condition = c.label;
+        severity = c.severity;
+        conditionCode = c.code;
+        break;
+      }
+    }
+
+    const identifiers = extractIdentifiers(eText, subjectCode);
+
+    return { id, qCode: `Q${subjectCode}${conditionCode}`, subjectCode, conditionCode, subject, condition, severity, eText, effectiveStart, effectiveEnd, identifiers, raw: line };
+  } catch {
+    return null;
+  }
+}
+
+function extractIdentifiers(eText, subjectCode) {
+  const ids = [];
+
+  // Runway: RWY 04L/22R, RWY 09, RWY 27L
+  const rwyMatch = eText.match(/RWY[S]?\s+([\d]{2}[LRC]?(?:[\/\-][\d]{2}[LRC]?)?)/g);
+  if (rwyMatch) rwyMatch.forEach(m => ids.push({ type: 'runway', value: m.replace(/RWYS?\s+/, '') }));
+
+  // Taxiway: TWY A, TAXIWAY ALPHA, TWY B1
+  const twyMatch = eText.match(/(?:TWY|TAXIWAY)\s+([A-Z]\d*(?:\s*\/\s*[A-Z]\d*)*)/gi);
+  if (twyMatch) twyMatch.forEach(m => ids.push({ type: 'taxiway', value: m.replace(/(?:TWY|TAXIWAY)\s+/i, '').toUpperCase() }));
+
+  // If Q subject tells us the type but no explicit identifier, note it
+  if (ids.length === 0 && subjectCode === 'MR') ids.push({ type: 'runway', value: null });
+  if (ids.length === 0 && subjectCode === 'MK') ids.push({ type: 'taxiway', value: null });
+
+  return ids;
+}
+
+function formatTime(t) {
+  if (!t) return '?';
+  if (t === 'PERM') return 'PERM';
+  // YYYYMMDDHHMMSS or YYMMDDHHmm
+  const s = String(t).replace(/[^0-9]/g, '');
+  if (s.length >= 12) return `${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6,8)} ${s.slice(8,10)}:${s.slice(10,12)}Z`;
+  if (s.length >= 10) return `${s.slice(0,2)}/${s.slice(2,4)} ${s.slice(4,6)}:${s.slice(6,8)}Z`;
+  return t;
+}
+
+// ── NOTAM list rendering ──────────────────────────────────────────────────────
+
+function toggleFilter(btn) {
+  const sev = btn.dataset.sev;
+  if (activeFilters.has(sev)) {
+    if (activeFilters.size === 1) return; // keep at least one
+    activeFilters.delete(sev);
+    btn.classList.remove('active-f');
+  } else {
+    activeFilters.add(sev);
+    btn.classList.add('active-f');
+  }
+  renderNotamList();
+}
+
+function renderNotamList() {
+  const list = document.getElementById('notam-list');
+  const filterRow = document.getElementById('filter-row');
+  const countEl = document.getElementById('notam-count');
+
+  const airport = currentAirport || document.getElementById('airport-input').value.toUpperCase();
+  const airportRegions = regions[airport] || [];
+
+  const visible = notams.filter(n => activeFilters.has(n.severity));
+  countEl.textContent = `${notams.length} NOTAM${notams.length !== 1 ? 's' : ''}`;
+  filterRow.style.display = notams.length ? 'flex' : 'none';
+
+  if (!visible.length) {
+    list.innerHTML = '<div style="padding:12px;color:var(--muted);font-size:12px">No NOTAMs match current filters.</div>';
+    return;
+  }
+
+  list.innerHTML = '';
+  for (const n of visible) {
+    const matched = findMatchedRegions(n, airportRegions);
+    const card = document.createElement('div');
+    card.className = `notam-card severity-${n.severity}${n.id === selectedNotamId ? ' selected' : ''}`;
+    card.dataset.id = n.id;
+
+    const badgeClass = `badge-${n.severity}`;
+    const matchBadge = matched.length
+      ? `<div class="notam-matched">→ ${matched.map(r => r.label).join(', ')}</div>`
+      : '';
+
+    card.innerHTML = `
+      <div class="notam-card-top">
+        <span class="notam-id">${n.id}</span>
+        <span class="notam-subject">${n.subject}</span>
+        <span class="notam-badge ${badgeClass}">${n.condition}</span>
+      </div>
+      <div class="notam-etext">${escHtml(n.eText)}</div>
+      <div class="notam-times">${formatTime(n.effectiveStart)} → ${formatTime(n.effectiveEnd)}</div>
+      ${matchBadge}
+    `;
+
+    card.onclick = () => selectNotam(n.id);
+    list.appendChild(card);
+  }
+}
+
+function selectNotam(id) {
+  selectedNotamId = selectedNotamId === id ? null : id;
+  renderNotamList();
+  renderCanvas();
+}
+
+function escHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// ── Region matching ───────────────────────────────────────────────────────────
+
+function findMatchedRegions(notam, airportRegions) {
+  if (!airportRegions.length) return [];
+  const matched = [];
+
+  for (const region of airportRegions) {
+    if (regionMatchesNotam(region, notam)) matched.push(region);
+  }
+  return matched;
+}
+
+function regionMatchesNotam(region, notam) {
+  const label = region.label.toUpperCase();
+
+  for (const id of notam.identifiers) {
+    if (!id.value) {
+      // Type-only match (no specific identifier)
+      if (id.type === 'runway' && region.type === 'runway') return true;
+      if (id.type === 'taxiway' && region.type === 'taxiway') return true;
+      continue;
+    }
+
+    // Extract runway/taxiway numbers from the identifier
+    const idVal = id.value.toUpperCase();
+
+    if (id.type === 'runway' && (region.type === 'runway' || label.includes('RWY'))) {
+      // Split runway pair: "04L/22R" → ["04L", "22R"]
+      const runways = idVal.split(/[\/\-]/);
+      for (const rwy of runways) {
+        if (label.includes(rwy)) return true;
+      }
+    }
+
+    if (id.type === 'taxiway' && (region.type === 'taxiway' || label.includes('TWY'))) {
+      const twyParts = idVal.split(/[\/,\s]+/);
+      for (const twy of twyParts) {
+        const twyLabel = label.replace(/TAXIWAY|TWY\s*/g, '').trim();
+        if (twyLabel === twy || label.endsWith(' ' + twy)) return true;
+      }
+    }
+  }
+
+  // Fallback: check Q subject against region type
+  const sub = notam.subjectCode;
+  if (['MR', 'MT', 'MU', 'FT'].includes(sub) && region.type === 'runway') return true;
+  if (['MK', 'RT'].includes(sub) && region.type === 'taxiway') return true;
+  if (['MN', 'FP', 'MA'].includes(sub) && region.type === 'apron') return true;
+  if (['LI', 'LC', 'LG', 'LD', 'LN', 'LR', 'LV', 'LP', 'LB'].includes(sub) && region.type === 'navaid') return true;
+  if (['LA', 'LH', 'LL', 'LT', 'LU', 'LX', 'LW'].includes(sub) && region.type === 'lighting') return true;
+
+  return false;
+}
+
+function severityColor(severity, alpha = 1) {
+  const map = {
+    error: `rgba(224,85,96,${alpha})`,
+    warn:  `rgba(212,160,23,${alpha})`,
+    info:  `rgba(74,143,232,${alpha})`,
+    plain: `rgba(122,128,154,${alpha})`,
+  };
+  return map[severity] || map.plain;
+}
+
+// ── Diagram ───────────────────────────────────────────────────────────────────
+
+function triggerUpload() {
+  document.getElementById('file-input').click();
+}
+
+function loadDiagram(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+
+  if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+    loadPdf(file);
+  } else {
+    loadImage(file);
+  }
+}
+
+function loadImage(file) {
+  const reader = new FileReader();
+  reader.onload = e => {
+    const img = new Image();
+    img.onload = () => showDiagram(img, img.naturalWidth, img.naturalHeight);
+    img.src = e.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+async function loadPdf(file) {
+  const hint = document.getElementById('edit-hint');
+  hint.textContent = 'Rendering PDF…';
+
+  try {
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    const arrayBuffer = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+
+    const page = await pdf.getPage(1);
+
+    // Render at 2x scale for sharpness
+    const scale = 2;
+    const viewport = page.getViewport({ scale });
+
+    const offscreen = document.createElement('canvas');
+    offscreen.width = viewport.width;
+    offscreen.height = viewport.height;
+    await page.render({ canvasContext: offscreen.getContext('2d'), viewport }).promise;
+
+    // Convert rendered canvas to an Image so renderCanvas() can drawImage() it
+    const img = new Image();
+    img.onload = () => showDiagram(img, viewport.width, viewport.height);
+    img.src = offscreen.toDataURL();
+  } catch (e) {
+    document.getElementById('edit-hint').textContent = `PDF error: ${e.message}`;
+  }
+}
+
+function showDiagram(img, w, h) {
+  diagramImage = img;
+  canvas.width = w;
+  canvas.height = h;
+  canvas.style.display = 'block';
+  document.getElementById('empty-state').style.display = 'none';
+  document.getElementById('legend').style.display = 'flex';
+  document.getElementById('edit-hint').textContent = '';
+  document.getElementById('autodetect-btn').style.display = '';
+
+  const airport = currentAirport || document.getElementById('airport-input').value.toUpperCase();
+  document.getElementById('diagram-info').textContent = `${w}×${h}px · ${airport}`;
+
+  renderCanvas();
+}
+
+async function analyzeRunways() {
+  const btn = document.getElementById('autodetect-btn');
+  const hint = document.getElementById('edit-hint');
+
+  if (!diagramImage) return;
+
+  btn.disabled = true;
+  btn.textContent = 'Analyzing…';
+  hint.textContent = 'Sending diagram to Claude AI…';
+
+  try {
+    // Export canvas as base64 PNG (capped at 1200px wide for API limits)
+    const maxW = 1200;
+    const scale = Math.min(1, maxW / canvas.width);
+    const offscreen = document.createElement('canvas');
+    offscreen.width = Math.round(canvas.width * scale);
+    offscreen.height = Math.round(canvas.height * scale);
+    const octx = offscreen.getContext('2d');
+    octx.drawImage(diagramImage, 0, 0, offscreen.width, offscreen.height);
+    const dataUrl = offscreen.toDataURL('image/png');
+    const base64 = dataUrl.split(',')[1];
+
+    const base = document.getElementById('server-url').value.replace(/\/$/, '');
+    const r = await fetch(`${base}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: base64, mediaType: 'image/png' }),
+    });
+    if (!r.ok) {
+      const e = await r.json();
+      throw new Error(e.error || `HTTP ${r.status}`);
+    }
+    const { regions: detected } = await r.json();
+    if (!detected || !detected.length) {
+      hint.textContent = 'No regions detected. Try manual editing.';
+      return;
+    }
+
+    const airport = currentAirport || document.getElementById('airport-input').value.toUpperCase();
+    if (!regions[airport]) regions[airport] = [];
+
+    for (const d of detected) {
+      regions[airport].push({
+        label: d.label || 'Unknown',
+        type: d.type || 'other',
+        x: (d.x / 100) * canvas.width,
+        y: (d.y / 100) * canvas.height,
+        w: (d.w / 100) * canvas.width,
+        h: (d.h / 100) * canvas.height,
+      });
+    }
+
+    saveRegions();
+    renderCanvas();
+    hint.textContent = `AI detected ${detected.length} region${detected.length !== 1 ? 's' : ''}. Use Edit Regions to adjust.`;
+    document.getElementById('clear-regions-btn').style.display = '';
+  } catch (e) {
+    hint.textContent = `AI error: ${e.message}`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Auto-detect Regions (AI)';
+  }
+}
+
+function renderCanvas() {
+  if (!diagramImage) return;
+
+  const airport = currentAirport || document.getElementById('airport-input').value.toUpperCase();
+  const airportRegions = regions[airport] || [];
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(diagramImage, 0, 0);
+
+  // Determine which regions are affected by selected or all visible NOTAMs
+  const selectedNotam = selectedNotamId ? notams.find(n => n.id === selectedNotamId) : null;
+  const visibleNotams = notams.filter(n => activeFilters.has(n.severity));
+
+  // Draw all defined regions (faint)
+  for (const region of airportRegions) {
+    drawRegion(region, 'region', false);
+  }
+
+  // Draw affected regions
+  for (const notam of visibleNotams) {
+    if (selectedNotam && notam.id !== selectedNotam.id) continue;
+    const matched = findMatchedRegions(notam, airportRegions);
+    for (const region of matched) {
+      drawRegion(region, notam.severity, notam.id === selectedNotamId);
+    }
+  }
+
+  // Draw in-progress rectangle
+  if (drawing && drawStart && drawCurrent) {
+    const r = normalizeRect(drawStart, drawCurrent);
+    ctx.strokeStyle = 'rgba(74,143,232,0.9)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 3]);
+    ctx.strokeRect(r.x, r.y, r.w, r.h);
+    ctx.fillStyle = 'rgba(74,143,232,0.15)';
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.setLineDash([]);
+  }
+}
+
+function drawRegion(region, severity, highlight) {
+  const { x, y, w, h, label } = region;
+
+  if (severity === 'region') {
+    // Unaffected region: faint dashed border only
+    ctx.strokeStyle = 'rgba(122,128,154,0.5)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 3]);
+    ctx.strokeRect(x, y, w, h);
+    ctx.setLineDash([]);
+
+    // Label
+    ctx.fillStyle = 'rgba(122,128,154,0.85)';
+    ctx.font = `bold ${Math.max(10, Math.min(14, h * 0.2))}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, x + w / 2, y + h / 2);
+    return;
+  }
+
+  const strokeAlpha = highlight ? 1.0 : 0.85;
+  const borderWidth = highlight ? 4 : 3;
+
+  if (severity === 'error') {
+    // Closed: red border + diagonal cross-hatch fill
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+
+    // Light red tint
+    ctx.fillStyle = 'rgba(224,85,96,0.15)';
+    ctx.fillRect(x, y, w, h);
+
+    // Diagonal cross-hatch lines
+    const spacing = 18;
+    ctx.strokeStyle = `rgba(224,85,96,${highlight ? 0.55 : 0.35})`;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([]);
+    const diag = w + h;
+    for (let i = -diag; i < diag; i += spacing) {
+      // Top-left to bottom-right
+      ctx.beginPath();
+      ctx.moveTo(x + i, y);
+      ctx.lineTo(x + i + h, y + h);
+      ctx.stroke();
+      // Top-right to bottom-left
+      ctx.beginPath();
+      ctx.moveTo(x + w - i, y);
+      ctx.lineTo(x + w - i - h, y + h);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Solid red border
+    ctx.strokeStyle = `rgba(224,85,96,${strokeAlpha})`;
+    ctx.lineWidth = borderWidth;
+    ctx.setLineDash([]);
+    ctx.strokeRect(x + borderWidth / 2, y + borderWidth / 2, w - borderWidth, h - borderWidth);
+
+  } else {
+    // Warn / info: solid fill + border
+    const fillAlpha = highlight ? 0.45 : 0.28;
+    ctx.fillStyle = severityColor(severity, fillAlpha);
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = severityColor(severity, strokeAlpha);
+    ctx.lineWidth = borderWidth;
+    ctx.setLineDash([]);
+    ctx.strokeRect(x + borderWidth / 2, y + borderWidth / 2, w - borderWidth, h - borderWidth);
+  }
+
+  // Label background + text
+  const fontSize = Math.max(10, Math.min(14, h * 0.2));
+  ctx.font = `bold ${fontSize}px monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const textW = ctx.measureText(label).width;
+  const pad = 4;
+  ctx.fillStyle = 'rgba(15,17,23,0.82)';
+  ctx.fillRect(x + w / 2 - textW / 2 - pad, y + h / 2 - fontSize / 2 - pad / 2, textW + pad * 2, fontSize + pad);
+  ctx.fillStyle = severityColor(severity, 1);
+  ctx.fillText(label, x + w / 2, y + h / 2);
+}
+
+// ── Region editing ────────────────────────────────────────────────────────────
+
+function toggleEditMode() {
+  editMode = !editMode;
+  const btn = document.getElementById('edit-btn');
+  const clearBtn = document.getElementById('clear-regions-btn');
+  const hint = document.getElementById('edit-hint');
+
+  if (editMode) {
+    btn.classList.add('active');
+    btn.textContent = 'Done Editing';
+    canvas.classList.remove('view-mode');
+    clearBtn.style.display = '';
+    hint.textContent = 'Click & drag on diagram to define regions';
+  } else {
+    btn.classList.remove('active');
+    btn.textContent = 'Edit Regions';
+    canvas.classList.add('view-mode');
+    clearBtn.style.display = 'none';
+    hint.textContent = '';
+  }
+  renderCanvas();
+}
+
+async function clearRegions() {
+  const airport = currentAirport || document.getElementById('airport-input').value.toUpperCase();
+  if (!confirm(`Clear all regions for ${airport}?`)) return;
+  delete regions[airport];
+  await saveRegions();
+  document.getElementById('clear-regions-btn').style.display = 'none';
+  renderCanvas();
+}
+
+function getCanvasPoint(e) {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = canvas.width / rect.width;
+  const scaleY = canvas.height / rect.height;
+  return {
+    x: (e.clientX - rect.left) * scaleX,
+    y: (e.clientY - rect.top) * scaleY,
+  };
+}
+
+canvas.addEventListener('mousedown', e => {
+  if (!editMode || !diagramImage) return;
+  drawing = true;
+  drawStart = getCanvasPoint(e);
+  drawCurrent = { ...drawStart };
+});
+
+canvas.addEventListener('mousemove', e => {
+  if (!drawing) return;
+  drawCurrent = getCanvasPoint(e);
+  renderCanvas();
+});
+
+canvas.addEventListener('mouseup', e => {
+  if (!drawing) return;
+  drawing = false;
+  const end = getCanvasPoint(e);
+  const rect = normalizeRect(drawStart, end);
+  if (rect.w < 5 || rect.h < 5) { renderCanvas(); return; }
+  pendingRegion = rect;
+  showRegionModal();
+});
+
+canvas.addEventListener('mouseleave', () => {
+  if (drawing) { drawing = false; renderCanvas(); }
+});
+
+function normalizeRect(a, b) {
+  return {
+    x: Math.min(a.x, b.x),
+    y: Math.min(a.y, b.y),
+    w: Math.abs(b.x - a.x),
+    h: Math.abs(b.y - a.y),
+  };
+}
+
+function showRegionModal() {
+  document.getElementById('region-label').value = '';
+  document.getElementById('region-modal').classList.add('visible');
+  setTimeout(() => document.getElementById('region-label').focus(), 50);
+}
+
+document.getElementById('region-label').addEventListener('keydown', e => {
+  if (e.key === 'Enter') saveRegion();
+  if (e.key === 'Escape') cancelRegion();
+});
+
+function saveRegion() {
+  const label = document.getElementById('region-label').value.trim().toUpperCase();
+  const type = document.getElementById('region-type').value;
+  if (!label || !pendingRegion) { cancelRegion(); return; }
+
+  const airport = currentAirport || document.getElementById('airport-input').value.toUpperCase();
+  if (!regions[airport]) regions[airport] = [];
+
+  regions[airport].push({
+    id: Date.now().toString(),
+    label,
+    type,
+    ...pendingRegion,
+  });
+
+  saveRegions();
+  pendingRegion = null;
+  document.getElementById('region-modal').classList.remove('visible');
+  renderCanvas();
+  renderNotamList();
+}
+
+function cancelRegion() {
+  pendingRegion = null;
+  document.getElementById('region-modal').classList.remove('visible');
+  renderCanvas();
+}
+
+// ── Paste fallback ────────────────────────────────────────────────────────────
+
+function parsePasted() {
+  const text = document.getElementById('paste-area').value.trim();
+  if (!text) return;
+  notams = parseRawNotam(text).filter(Boolean);
+  currentAirport = document.getElementById('airport-input').value.toUpperCase();
+  renderNotamList();
+  renderCanvas();
+}
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+
+document.getElementById('airport-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter') fetchNotams();
+});
+</script>
+</body>
+</html>

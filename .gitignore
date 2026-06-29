@@ -1,0 +1,4 @@
+node_modules/
+.env
+regions_store.json
+.claude/
